@@ -14,6 +14,7 @@ const connectors:Record<SourceName,Connector>={
 const tab:Record<SourceName,string>={zid:SHEETS.zid,whatsapp:SHEETS.whatsapp,'google-ads':SHEETS.ads,'search-console':SHEETS.search};
 
 export async function runSources(sources:SourceName[],opts:{mock:boolean;dryRun:boolean;sheets?:GoogleSheetsConnector}):Promise<SyncRunResult[]>{
+  if (opts.mock && !opts.dryRun) throw new Error('Mock data may only run with dry-run enabled');
   const sheets=opts.sheets || new GoogleSheetsConnector();
   if (!opts.dryRun) await sheets.ensureManagedTabs();
   const results:SyncRunResult[]=[];
