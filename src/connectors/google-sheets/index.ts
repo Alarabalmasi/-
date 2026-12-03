@@ -22,6 +22,24 @@ function colLetters(n:number): string {
   return s;
 }
 
+export function valuesRange(startCell:string, values:unknown[][]):string {
+  const match=/^([A-Z]+)([1-9][0-9]*)$/i.exec(startCell);
+  if (!match || !values.length || !values[0].length) throw new Error('Invalid write range');
+  const width=values[0].length;
+  if (values.some(row=>row.length!==width)) throw new Error('Non-rectangular write');
+  const firstCol=[...match[1].toUpperCase()].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0);
+  const lastCol=colLetters(firstCol+width-1);
+  const lastRow=Number(match[2])+values.length-1;
+  return `${startCell.toUpperCase()}:${lastCol}${lastRow}`;
+}
+
+export function assertDashboardOwnership(current:unknown[][]):void {
+  const marker=current?.[0]?.[9];
+  if (marker==='تكاملات API — آلي') return;
+  const occupied=current.slice(0,20).some(row=>row.slice(9,15).some(v=>v!=='' && v!==null && v!==undefined));
+  if (occupied) throw new Error('Dashboard J1:O20 is not empty; refusing to overwrite unmanaged cells');
+}
+
 export class GoogleSheetsConnector {
   private async authHeaders() { return { Authorization:`Bearer ${await googleAccessToken()}`, 'Content-Type':'application/json' }; }
 
@@ -47,19 +65,18 @@ export class GoogleSheetsConnector {
     for (const tab of needed) await this.ensureHeader(tab,HEADERS[tab]);
   }
 
-  private async getValues(tab:string): Promise<any[][]> {
+  private async getValues(tab:string, renderOption?:'FORMULA'): Promise<any[][]> {
     const h=await this.authHeaders();
     const range=encodeURIComponent(`'${tab.replace(/'/g,"''")}'!A1:Z50000`);
-    const data=await fetchJson(`https://sheets.googleapis.com/v4/spreadsheets/${env.googleSheetId}/values/${range}`,{headers:h});
+    const query=renderOption ? '?valueRenderOption=FORMULA' : '';
+    const data=await fetchJson(`https://sheets.googleapis.com/v4/spreadsheets/${env.googleSheetId}/values/${range}${query}`,{headers:h});
     return data?.values || [];
   }
 
   private async updateValues(tab:string, startCell:string, values:any[][]) {
     if (!values.length) return;
     const h=await this.authHeaders();
-    const endCol=colLetters(values[0].length);
-    const endRow=Number(startCell.match(/\d+/)?.[0] || 1)+values.length-1;
-    const range=encodeURIComponent(`'${tab.replace(/'/g,"''")}'!${startCell}:${endCol}${endRow}`);
+    const range=encodeURIComponent(`'${tab.replace(/'/g,"''")}'!${valuesRange(startCell,values)}`);
     await fetchJson(`https://sheets.googleapis.com/v4/spreadsheets/${env.googleSheetId}/values/${range}?valueInputOption=RAW`,{method:'PUT',headers:h,body:JSON.stringify({values})});
   }
 
@@ -97,9 +114,8 @@ export class GoogleSheetsConnector {
   }
 
   async refreshDashboard(sourceStatuses: Record<string,{status:string;updatedAt:string;records:number;message?:string}> = {}) {
-    const current=await this.getValues(SHEETS.dashboard);
-    const marker=current?.[0]?.[9] ?? '';
-    if (marker && marker !== 'تكاملات API — آلي') throw new Error('Dashboard J1:O20 is not empty; refusing to overwrite unmanaged cells');
+    const current=await this.getValues(SHEETS.dashboard,'FORMULA');
+    assertDashboardOwnership(current);
     const zid=await this.getValues(SHEETS.zid);
     const wa=await this.getValues(SHEETS.whatsapp);
     const ads=await this.getValues(SHEETS.ads);
